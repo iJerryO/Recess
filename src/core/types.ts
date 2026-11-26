@@ -5,6 +5,7 @@ export interface VaultItem {
   id: string
   kind: ItemKind
   title: string
+  /** login / identity 共用 */
   username?: string
   password?: string
   url?: string
@@ -13,6 +14,26 @@ export interface VaultItem {
   createdAt: number
   updatedAt: number
   rev: number
+  favorite?: boolean
+
+  /** 银行卡 */
+  cardNumber?: string
+  cardHolder?: string
+  expiry?: string
+  cvv?: string
+
+  /** 身份信息 */
+  fullName?: string
+  idNumber?: string
+  phone?: string
+  email?: string
+}
+
+export const KIND_META: Record<ItemKind, { label: string; color: string; initial: string }> = {
+  login: { label: '登录', color: '#2F6FEB', initial: 'L' },
+  note: { label: '笔记', color: '#3E9E6F', initial: 'N' },
+  card: { label: '银行卡', color: '#C07A2B', initial: 'C' },
+  identity: { label: '身份', color: '#8B5CF6', initial: 'I' },
 }
 
 /** 落盘的条目：只有密文，没有明文 */

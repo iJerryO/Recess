@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { onLaunch, onShow } from '@dcloudio/uni-app'
-import { startAutoLock, touch } from '@/stores/vault'
+import { loadSettings, startAutoLock, touch } from '@/stores/vault'
 
 onLaunch(() => {
+  loadSettings()
   startAutoLock()
   touch()
 })

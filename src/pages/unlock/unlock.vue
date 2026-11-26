@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { Vault, formatRecoveryCode } from '@/core/vault'
+import { KDF_LIGHT, KDF_STRONG } from '@/core/crypto'
 import { localAdapter, hasVault } from '@/core/storage'
 import { setVault } from '@/stores/vault'
 import { scorePassword } from '@/core/password'
@@ -34,6 +35,19 @@ const pwdMismatch = computed(
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/**
+ * 小程序 JS 引擎跑 Argon2id 比原生慢一个量级，64MB 档会卡十几秒甚至 OOM，
+ * 所以小程序端创建库时降到 19MB 档。参数写在库文件里，其他端打开时会照样遵守。
+ */
+function kdfProfile() {
+  // #ifdef MP-WEIXIN
+  return KDF_LIGHT
+  // #endif
+  // #ifndef MP-WEIXIN
+  return KDF_STRONG
+  // #endif
+}
+
 async function submit() {
   if (!canSubmit.value) return
   error.value = ''
@@ -50,7 +64,7 @@ async function submit() {
       pwd.value = ''
       uni.reLaunch({ url: '/pages/index/index' })
     } else {
-      const { vault, recoveryCode } = Vault.create(pwd.value)
+      const { vault, recoveryCode } = Vault.create(pwd.value, kdfProfile())
       setVault(vault)
       localAdapter.save(vault.file)
       recovery.value = formatRecoveryCode(recoveryCode)

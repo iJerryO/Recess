@@ -60,3 +60,22 @@ export function startAutoLock() {
     }
   }, 15000)
 }
+
+const SETTINGS_KEY = 'pm.settings.v1'
+
+export function loadSettings() {
+  try {
+    const raw = uni.getStorageSync(SETTINGS_KEY)
+    if (!raw) return
+    const obj = JSON.parse(typeof raw === 'string' ? raw : JSON.stringify(raw))
+    if (typeof obj.autoLockMs === 'number' && obj.autoLockMs >= 30000) {
+      store.autoLockMs = obj.autoLockMs
+    }
+  } catch (e) {
+    // 配置损坏时用默认值
+  }
+}
+
+export function saveSettings() {
+  uni.setStorageSync(SETTINGS_KEY, JSON.stringify({ autoLockMs: store.autoLockMs }))
+}

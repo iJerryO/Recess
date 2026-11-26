@@ -131,6 +131,8 @@ export class Vault {
     const item: VaultItem = existing
       ? { ...existing, ...patch, id: existing.id, updatedAt: now, rev: existing.rev + 1 }
       : {
+          // 先铺开 patch，保证银行卡号、证件号等扩展字段不会丢
+          ...patch,
           id: patch.id || uuid(),
           kind: patch.kind || 'login',
           title: patch.title?.trim() || '未命名',

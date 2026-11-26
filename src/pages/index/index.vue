@@ -2,35 +2,70 @@
 import { ref, computed } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { store, getVault, lock, refresh, touch } from '@/stores/vault'
-import type { VaultItem } from '@/core/types'
+import { KIND_META } from '@/core/types'
+import type { ItemKind, VaultItem } from '@/core/types'
 
-const PALETTE = ['#2F6FEB', '#3E9E6F', '#C07A2B', '#8B5CF6', '#D4537E', '#0E8C9E']
+type Filter = ItemKind | 'all'
 
-function color(id: string) {
-  let h = 0
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0
-  return PALETTE[h % PALETTE.length]
-}
+const FILTERS: { key: Filter; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'login', label: '登录' },
+  { key: 'note', label: '笔记' },
+  { key: 'card', label: '银行卡' },
+  { key: 'identity', label: '身份' },
+]
+
+const activeFilter = ref<Filter>('all')
+const ready = ref(false)
 
 function initial(title: string) {
   const t = (title || '').trim()
   return t ? t[0].toUpperCase() : '#'
 }
 
+function colorOf(item: VaultItem) {
+  const meta = KIND_META[item.kind]
+  return meta ? meta.color : '#2F6FEB'
+}
+
 // 必须依赖 store.items，否则增删改后列表不会重算
 const list = computed<VaultItem[]>(() => {
+  let arr = store.items
+  if (activeFilter.value !== 'all') {
+    arr = arr.filter((it) => it.kind === activeFilter.value)
+  }
   const k = store.keyword.trim().toLowerCase()
-  if (!k) return store.items
-  return store.items.filter(
+  if (!k) return arr
+  return arr.filter(
     (it) =>
       it.title.toLowerCase().includes(k) ||
       (it.username || '').toLowerCase().includes(k) ||
       (it.url || '').toLowerCase().includes(k) ||
+      (it.cardNumber || '').includes(k) ||
+      (it.fullName || '').includes(k) ||
       it.tags.some((t) => t.toLowerCase().includes(k))
   )
 })
 
-const ready = ref(false)
+const countOf = computed(() => (key: Filter) =>
+  key === 'all' ? store.items.length : store.items.filter((i) => i.kind === key).length
+)
+
+function subtitleOf(item: VaultItem) {
+  if (item.kind === 'card') {
+    const digits = (item.cardNumber || '').replace(/\s/g, '')
+    if (digits.length >= 4) return `尾号 ${digits.slice(-4)}`
+    return item.cardHolder || '未填卡号'
+  }
+  if (item.kind === 'identity') {
+    return item.fullName || item.phone || item.idNumber || '身份信息'
+  }
+  if (item.kind === 'note') {
+    const t = (item.note || '').trim()
+    return t ? t.slice(0, 40) : '空白笔记'
+  }
+  return item.username || item.url || '无账号信息'
+}
 
 onShow(() => {
   if (!getVault()) {
@@ -52,9 +87,9 @@ function create() {
   uni.navigateTo({ url: '/pages/item/item' })
 }
 
-function doLock() {
-  lock()
-  uni.reLaunch({ url: '/pages/unlock/unlock' })
+function toSettings() {
+  touch()
+  uni.navigateTo({ url: '/pages/settings/settings' })
 }
 
 function fmt(ts: number) {
@@ -71,11 +106,11 @@ function fmt(ts: number) {
   <view class="page">
     <view class="topbar">
       <view>
-        <text class="title">所有条目</text>
+        <text class="title">我的密码库</text>
         <text class="subtitle">{{ store.items.length }} 项 · 仅本机加密存储</text>
       </view>
       <view class="actions">
-        <view class="chip" @click="doLock">锁定</view>
+        <view class="chip" @click="toSettings">设置</view>
         <view class="add" @click="create">+</view>
       </view>
     </view>
@@ -84,16 +119,33 @@ function fmt(ts: number) {
       <input
         class="search-input"
         v-model="store.keyword"
-        placeholder="搜索标题、账号或网址"
+        placeholder="搜索标题、账号、卡号或姓名"
         placeholder-class="ph"
         confirm-type="search"
       />
     </view>
 
+    <scroll-view class="tabs" scroll-x :show-scrollbar="false">
+      <view class="tabs-inner">
+        <view
+          v-for="f in FILTERS"
+          :key="f.key"
+          class="tab"
+          :class="{ on: activeFilter === f.key }"
+          @click="activeFilter = f.key"
+        >
+          <text class="tab-txt">{{ f.label }}</text>
+          <text v-if="countOf(f.key)" class="tab-count">{{ countOf(f.key) }}</text>
+        </view>
+      </view>
+    </scroll-view>
+
     <view v-if="ready && list.length === 0" class="empty">
-      <text class="empty-title">{{ store.keyword ? '没有匹配的条目' : '还没有任何条目' }}</text>
+      <text class="empty-title">
+        {{ store.keyword ? '没有匹配的条目' : activeFilter === 'all' ? '还没有任何条目' : '这个分类还是空的' }}
+      </text>
       <text class="empty-sub">
-        {{ store.keyword ? '换个关键词试试' : '点右上角的 + 添加第一条密码' }}
+        {{ store.keyword ? '换个关键词试试' : '点右上角的 + 添加第一条' }}
       </text>
     </view>
 
@@ -105,12 +157,15 @@ function fmt(ts: number) {
         hover-class="item-hover"
         @click="open(item)"
       >
-        <view class="avatar" :style="{ background: color(item.id) }">
+        <view class="avatar" :style="{ background: colorOf(item) }">
           <text class="avatar-txt">{{ initial(item.title) }}</text>
         </view>
         <view class="meta">
-          <text class="item-title">{{ item.title }}</text>
-          <text class="item-sub">{{ item.username || item.url || '无账号信息' }}</text>
+          <view class="title-line">
+            <text class="item-title">{{ item.title }}</text>
+            <text class="kind-tag">{{ KIND_META[item.kind] ? KIND_META[item.kind].label : '登录' }}</text>
+          </view>
+          <text class="item-sub">{{ subtitleOf(item) }}</text>
         </view>
         <text class="time">{{ fmt(item.updatedAt) }}</text>
       </view>
@@ -123,6 +178,7 @@ function fmt(ts: number) {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .chip {
@@ -150,7 +206,7 @@ function fmt(ts: number) {
 }
 
 .search {
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .search-input {
@@ -161,6 +217,53 @@ function fmt(ts: number) {
   border: 1px solid var(--line);
   border-radius: 12px;
   font-size: 14.5px;
+}
+
+.tabs {
+  width: 100%;
+  white-space: nowrap;
+  margin-bottom: 12px;
+}
+
+.tabs-inner {
+  display: flex;
+  gap: 8px;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  background: #fff;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.tab.on {
+  background: var(--brand-soft);
+  border-color: #c9dcfb;
+}
+
+.tab-txt {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.tab.on .tab-txt {
+  color: var(--brand);
+  font-weight: 500;
+}
+
+.tab-count {
+  font-size: 11px;
+  color: #9aa3b0;
+}
+
+.tab.on .tab-count {
+  color: var(--brand);
 }
 
 .list {
@@ -206,12 +309,28 @@ function fmt(ts: number) {
   flex-direction: column;
 }
 
+.title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .item-title {
   font-size: 15px;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.kind-tag {
+  font-size: 10.5px;
+  color: #9aa3b0;
+  background: #f2f5f9;
+  border-radius: 5px;
+  padding: 1px 5px;
+  flex-shrink: 0;
 }
 
 .item-sub {
@@ -231,7 +350,7 @@ function fmt(ts: number) {
 }
 
 .empty {
-  padding: 80px 20px;
+  padding: 70px 20px;
   text-align: center;
   display: flex;
   flex-direction: column;
