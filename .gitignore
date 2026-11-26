@@ -23,3 +23,7 @@ dist
 # uni-app 产物
 unpackage
 .chrome-profile
+
+# 桌面端打包产物
+release
+.tmp-backup.json
