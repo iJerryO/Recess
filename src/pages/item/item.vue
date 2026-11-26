@@ -98,7 +98,11 @@ function save() {
     phone: phone.value,
     email: email.value,
   })
-  persist()
+  if (!persist()) {
+    refresh()
+    uni.showToast({ title: '写入失败，改动只在内存里，请先导出备份', icon: 'none' })
+    return
+  }
   refresh()
   uni.showToast({ title: '已保存', icon: 'none' })
   setTimeout(back, 280)
@@ -114,7 +118,10 @@ function remove() {
       const vault = getVault()
       if (!vault) return
       vault.remove(editingId.value)
-      persist()
+      if (!persist()) {
+        uni.showToast({ title: '删除未写入磁盘，请重试', icon: 'none' })
+        return
+      }
       refresh()
       back()
     },
@@ -135,7 +142,8 @@ function copy(text: string, label: string) {
 </script>
 
 <template>
-  <view class="page">
+  <!-- 根节点兜住"点了哪个字段都算在操作"：鼠标点击（桌面）和手指点按（移动端）都算 -->
+  <view class="page" @touchstart="touch" @click="touch">
     <view class="topbar">
       <view class="back" @click="back">
         <text class="back-arrow">‹</text>
@@ -160,7 +168,13 @@ function copy(text: string, label: string) {
     <view class="card form-card">
       <view class="field">
         <text class="label">标题</text>
-        <input class="input" v-model="title" placeholder="给它起个认得出的名字" placeholder-class="ph" />
+        <input
+          class="input"
+          v-model="title"
+          placeholder="给它起个认得出的名字"
+          placeholder-class="ph"
+          @input="touch"
+        />
       </view>
 
       <!-- 登录 -->
@@ -168,7 +182,13 @@ function copy(text: string, label: string) {
         <view class="field">
           <text class="label">账号 / 用户名</text>
           <view class="input-row">
-            <input class="input flex" v-model="username" placeholder="登录名或邮箱" placeholder-class="ph" />
+            <input
+              class="input flex"
+              v-model="username"
+              placeholder="登录名或邮箱"
+              placeholder-class="ph"
+              @input="touch"
+            />
             <view class="mini" @click="copy(username, '账号')">复制</view>
           </view>
         </view>
@@ -182,6 +202,7 @@ function copy(text: string, label: string) {
               :password="!showPwd"
               placeholder="点下方生成一个"
               placeholder-class="ph"
+              @input="touch"
             />
             <view class="mini" @click="showPwd = !showPwd">{{ showPwd ? '隐藏' : '显示' }}</view>
           </view>
@@ -193,7 +214,7 @@ function copy(text: string, label: string) {
 
         <view class="field">
           <text class="label">网址</text>
-          <input class="input" v-model="url" placeholder="https://" placeholder-class="ph" />
+          <input class="input" v-model="url" placeholder="https://" placeholder-class="ph" @input="touch" />
         </view>
       </template>
 
@@ -202,22 +223,35 @@ function copy(text: string, label: string) {
         <view class="field">
           <text class="label">卡号</text>
           <view class="input-row">
-            <input class="input flex mono" v-model="cardNumber" placeholder="6222 0000 0000 0000" placeholder-class="ph" />
+            <input
+              class="input flex mono"
+              v-model="cardNumber"
+              placeholder="6222 0000 0000 0000"
+              placeholder-class="ph"
+              @input="touch"
+            />
             <view class="mini" @click="copy(cardNumber.replace(/\s/g, ''), '卡号')">复制</view>
           </view>
         </view>
         <view class="field">
           <text class="label">持卡人</text>
-          <input class="input" v-model="cardHolder" placeholder="姓名" placeholder-class="ph" />
+          <input class="input" v-model="cardHolder" placeholder="姓名" placeholder-class="ph" @input="touch" />
         </view>
         <view class="two-col">
           <view class="field col">
             <text class="label">有效期</text>
-            <input class="input mono" v-model="expiry" placeholder="MM/YY" placeholder-class="ph" />
+            <input class="input mono" v-model="expiry" placeholder="MM/YY" placeholder-class="ph" @input="touch" />
           </view>
           <view class="field col">
             <text class="label">CVV</text>
-            <input class="input mono" v-model="cvv" :password="true" placeholder="后三位" placeholder-class="ph" />
+            <input
+              class="input mono"
+              v-model="cvv"
+              :password="true"
+              placeholder="后三位"
+              placeholder-class="ph"
+              @input="touch"
+            />
           </view>
         </view>
       </template>
@@ -226,22 +260,35 @@ function copy(text: string, label: string) {
       <template v-else-if="kind === 'identity'">
         <view class="field">
           <text class="label">姓名</text>
-          <input class="input" v-model="fullName" placeholder="真实姓名" placeholder-class="ph" />
+          <input class="input" v-model="fullName" placeholder="真实姓名" placeholder-class="ph" @input="touch" />
         </view>
         <view class="field">
           <text class="label">证件号</text>
           <view class="input-row">
-            <input class="input flex mono" v-model="idNumber" placeholder="身份证 / 护照号" placeholder-class="ph" />
+            <input
+              class="input flex mono"
+              v-model="idNumber"
+              placeholder="身份证 / 护照号"
+              placeholder-class="ph"
+              @input="touch"
+            />
             <view class="mini" @click="copy(idNumber, '证件号')">复制</view>
           </view>
         </view>
         <view class="field">
           <text class="label">手机号</text>
-          <input class="input mono" v-model="phone" type="number" placeholder="11 位手机号" placeholder-class="ph" />
+          <input
+            class="input mono"
+            v-model="phone"
+            type="number"
+            placeholder="11 位手机号"
+            placeholder-class="ph"
+            @input="touch"
+          />
         </view>
         <view class="field">
           <text class="label">邮箱</text>
-          <input class="input" v-model="email" placeholder="常用邮箱" placeholder-class="ph" />
+          <input class="input" v-model="email" placeholder="常用邮箱" placeholder-class="ph" @input="touch" />
         </view>
       </template>
 
@@ -254,6 +301,7 @@ function copy(text: string, label: string) {
           :placeholder="kind === 'note' ? '写点什么，只有你能看到' : '密保问题、恢复码、额外信息…'"
           placeholder-class="ph"
           :maxlength="-1"
+          @input="touch"
         />
       </view>
     </view>

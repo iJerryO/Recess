@@ -1,15 +1,20 @@
 <script setup lang="ts">
 import { onLaunch, onShow } from '@dcloudio/uni-app'
-import { loadSettings, startAutoLock, touch } from '@/stores/vault'
+import { loadSettings, startAutoLock, touch, resumeCheck } from '@/stores/vault'
 
 onLaunch(() => {
   loadSettings()
   startAutoLock()
-  touch()
+  touch() // 冷启动先把计时起点定下来
 })
 
+/**
+ * 只做检查，不无条件续期。
+ * 这里以前是 touch()：切后台多久回来都不会锁，自动锁定对"离开座位"完全失效。
+ * App.onShow 只在应用级前后台切换时触发，页面间跳转不会走到这里，不会误锁。
+ */
 onShow(() => {
-  touch()
+  resumeCheck()
 })
 </script>
 

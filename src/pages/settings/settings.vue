@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { getVault, persist, lock, store, saveSettings } from '@/stores/vault'
+import { getVault, persist, lock, store, saveSettings, touch } from '@/stores/vault'
 import { downloadBackup, pickBackupFile, parseBackup } from '@/core/exporter'
 import { Vault } from '@/core/vault'
 import { localAdapter } from '@/core/storage'
@@ -65,7 +65,12 @@ async function doImport() {
       confirmColor: '#d64545',
       success: (res) => {
         if (!res.confirm) return
-        localAdapter.save(file)
+        try {
+          localAdapter.save(file)
+        } catch (e) {
+          uni.showToast({ title: '写入失败，备份未能导入', icon: 'none' })
+          return
+        }
         lock()
         uni.reLaunch({ url: '/pages/unlock/unlock' })
       },
@@ -98,7 +103,10 @@ async function submitPwd() {
     // 先验证原密码：能解开 wrappedKey 才算对
     Vault.open(vault.file, oldPwd.value)
     vault.changePassword(newPwd.value)
-    persist()
+    if (!persist()) {
+      // 内存里的钥匙已换、磁盘上还是旧的：必须讲清楚，否则用户会以为改成功了
+      throw new Error('新密码未能写入本机存储，重启后请仍用原密码解锁')
+    }
     pwdSheet.value = false
     uni.showToast({ title: '主密码已更新', icon: 'none' })
   } catch (e: any) {
@@ -186,12 +194,26 @@ function doLock() {
 
         <view class="field">
           <text class="label">当前主密码</text>
-          <input class="input" v-model="oldPwd" :password="true" placeholder="原密码" placeholder-class="ph" />
+          <input
+            class="input"
+            v-model="oldPwd"
+            :password="true"
+            placeholder="原密码"
+            placeholder-class="ph"
+            @input="touch"
+          />
         </view>
 
         <view class="field">
           <text class="label">新主密码</text>
-          <input class="input" v-model="newPwd" :password="true" placeholder="至少 8 位" placeholder-class="ph" />
+          <input
+            class="input"
+            v-model="newPwd"
+            :password="true"
+            placeholder="至少 8 位"
+            placeholder-class="ph"
+            @input="touch"
+          />
           <view v-if="newPwd" class="strength">
             <view class="bar">
               <view
@@ -205,7 +227,14 @@ function doLock() {
 
         <view class="field">
           <text class="label">再输一次</text>
-          <input class="input" v-model="newPwd2" :password="true" placeholder="确认新密码" placeholder-class="ph" />
+          <input
+            class="input"
+            v-model="newPwd2"
+            :password="true"
+            placeholder="确认新密码"
+            placeholder-class="ph"
+            @input="touch"
+          />
         </view>
 
         <text v-if="pwdErr" class="err">{{ pwdErr }}</text>

@@ -27,3 +27,9 @@ unpackage
 # 桌面端打包产物
 release
 .tmp-backup.json
+
+# 临时验证脚本与测试用 userData
+.tmp-e2e
+
+# WorkBuddy 项目记忆与本地配置（不上传远端）
+.workbuddy/

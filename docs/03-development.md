@@ -280,6 +280,8 @@ interface VaultItem {
 
 自动锁定：15 秒轮询一次，`now - lastActive > autoLockMs` 就锁定并 `reLaunch` 到解锁页。任何交互都要调 `touch()` 续期。
 
+`persist()` **返回 `boolean`**：存储配额满或写入被拒时它会吃掉异常并返回 `false`。所有写入调用点必须检查返回值——否则界面会提示"已保存"，而磁盘上什么都没写，重启即丢。
+
 ---
 
 ## 七、多端差异
@@ -315,7 +317,7 @@ uni-app 用注释指令按平台裁剪代码：
 | Argon2 参数 | 强（64MB） | 强（64MB） | 建议轻（19MB） |
 | 系统托盘/快捷键 | ✗ | ✗（未实现） | ✗ |
 
-**"安全上下文"这个坑**：`navigator.clipboard` 只在 `https://` 或 `localhost`/`127.0.0.1` 下可用。所以桌面壳不用 `file://` 加载页面，而是内置一个只监听 `127.0.0.1` 的静态服务（`electron/main.js` 的 `startStaticServer`）。改动这块之前先想清楚：换回 `file://` 会导致复制功能整体失效。
+**"安全上下文"这个坑**：`navigator.clipboard` 只在 `https://` 或 `localhost`/`127.0.0.1` 下可用。所以桌面壳不用 `file://` 加载页面，而是内置一个只监听 `127.0.0.1` 的静态服务（`electron/main.js` 的 `startStaticServer`）。改动这块之前先想清楚两件事：换回 `file://` 会让复制功能整体失效；**改端口会让 localStorage 落在另一个 origin 上**，等于用户数据凭空消失（所以端口写死为 41900，被占用就报错退出，不自动换）。
 
 ---
 

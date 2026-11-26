@@ -122,6 +122,7 @@ function fmt(ts: number) {
         placeholder="搜索标题、账号、卡号或姓名"
         placeholder-class="ph"
         confirm-type="search"
+        @input="touch"
       />
     </view>
 

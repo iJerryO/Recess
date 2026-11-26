@@ -24,6 +24,13 @@ const SHOT_PATH = (() => {
 const DEV_URL = 'http://localhost:5173'
 const H5_ROOT = path.join(__dirname, '..', 'dist', 'build', 'h5')
 
+/**
+ * 固定端口。origin（协议 + 主机 + 端口）参与 localStorage / IndexedDB 的隔离，
+ * 端口一变，页面就落在一个全新的存储分区里 —— 用户看到的是"库没了"。
+ * 这里绝不能改回 listen(0)。
+ */
+const APP_PORT = 41900
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -78,9 +85,18 @@ function startStaticServer() {
       })
     })
 
-    staticServer.on('error', reject)
-    staticServer.listen(0, '127.0.0.1', () => {
-      resolve(staticServer.address().port)
+    // 端口被占用时不"自动换一个"：换端口 = 换 origin = 用户看到空库，
+    // 等于把必然的失败变成偶发的数据丢失，更难排查。宁可启动失败并说清原因。
+    staticServer.once('error', (e) => {
+      reject(
+        new Error(
+          `本地端口 ${APP_PORT} 被占用（${e.code || e.message}）。\n` +
+            '请关闭占用该端口的程序后重新启动，不要改用其他端口，否则历史数据将无法读取。'
+        )
+      )
+    })
+    staticServer.listen(APP_PORT, '127.0.0.1', () => {
+      resolve(APP_PORT)
     })
   })
 }
