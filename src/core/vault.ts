@@ -89,6 +89,25 @@ export class Vault {
     }
   }
 
+  /**
+   * 只校验密码对不对，不构造 Vault 实例。
+   *
+   * 以前用 `Vault.open(file, pwd)` 来做校验，那个临时实例带着 DEK 和全量明文缓存，
+   * 谁都不会去 lock 它，只能等 GC —— 明明只是问一句"密码对不对"。
+   */
+  static verifyPassword(file: VaultFile, password: string): boolean {
+    const kek = deriveKek(password, file.kdf)
+    try {
+      const dek = unwrapDek(kek, file.wrappedKey)
+      wipe(dek)
+      return true
+    } catch {
+      return false
+    } finally {
+      wipe(kek)
+    }
+  }
+
   static openWithRecovery(file: VaultFile, code: string): Vault {
     if (!file.recoveryKey) throw new Error('这个库没有设置恢复码')
     const recKdf: KdfParams = file.recoveryKdf || file.kdf

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
-import { Vault, formatRecoveryCode } from '@/core/vault'
+import { Vault, formatRecoveryCode, normalizeRecoveryCode } from '@/core/vault'
 import { KDF_LIGHT, KDF_STRONG } from '@/core/crypto'
 import { localAdapter, hasVault } from '@/core/storage'
-import { setVault } from '@/stores/vault'
+import { setVault, destroyVault } from '@/stores/vault'
 import { scorePassword } from '@/core/password'
 
-const mode = ref<'create' | 'unlock'>('unlock')
+const mode = ref<'create' | 'unlock' | 'recovery'>('unlock')
 const pwd = ref('')
 const pwd2 = ref('')
 const loading = ref(false)
@@ -15,6 +15,13 @@ const error = ref('')
 const recovery = ref('')
 const recoveryConfirmed = ref(false)
 const showRecovery = ref(false)
+/** 用户输入的恢复码原文，大小写、连字符、空格都允许，提交时统一归一化 */
+const recInput = ref('')
+
+const destroySheet = ref(false)
+const destroyWord = ref('')
+const destroyErr = ref('')
+const destroyBusy = ref(false)
 
 onLoad(() => {
   mode.value = hasVault() ? 'unlock' : 'create'
@@ -23,8 +30,29 @@ onLoad(() => {
 const strength = computed(() => scorePassword(pwd.value))
 const showStrength = computed(() => mode.value === 'create' && pwd.value.length > 0)
 
+/** 归一化后已输入多少位（恢复码定长 24 位，字母表 32 字符 = 120 bit） */
+const recLen = computed(() => normalizeRecoveryCode(recInput.value).length)
+
+const headText = computed(() => {
+  if (mode.value === 'create') {
+    return { title: '创建密码库', sub: '主密码只用于本机解密，不会上传到任何地方' }
+  }
+  if (mode.value === 'recovery') {
+    return { title: '用恢复码解锁', sub: '输入创建库时抄下来的那串 24 位恢复码' }
+  }
+  return { title: '解锁密码库', sub: '输入主密码以解密你的条目' }
+})
+
+const submitText = computed(() => {
+  if (loading.value) return '计算中…'
+  if (mode.value === 'create') return '创建并进入'
+  if (mode.value === 'recovery') return '用恢复码进入'
+  return '解锁'
+})
+
 const canSubmit = computed(() => {
   if (loading.value) return false
+  if (mode.value === 'recovery') return recLen.value === 24
   if (mode.value === 'unlock') return pwd.value.length > 0
   return pwd.value.length >= 8 && pwd.value === pwd2.value
 })
@@ -63,6 +91,15 @@ async function submit() {
       setVault(vault)
       pwd.value = ''
       uni.reLaunch({ url: '/pages/index/index' })
+    } else if (mode.value === 'recovery') {
+      const file = localAdapter.load()
+      if (!file) throw new Error('本机没有找到密码库')
+      const vault = Vault.openWithRecovery(file, recInput.value)
+      setVault(vault)
+      recInput.value = ''
+      uni.showToast({ title: '已用恢复码进入，请立即修改主密码', icon: 'none', duration: 2500 })
+      // 直接进设置页而不是首页：恢复码用过一次就该换掉，这里是最自然的引导点
+      uni.reLaunch({ url: '/pages/settings/settings' })
     } else {
       const { vault, recoveryCode } = Vault.create(pwd.value, kdfProfile())
       setVault(vault)
@@ -77,9 +114,62 @@ async function submit() {
   }
 }
 
+function toRecovery() {
+  mode.value = 'recovery'
+  error.value = ''
+  pwd.value = ''
+  pwd2.value = ''
+  recInput.value = ''
+}
+
+function toUnlock() {
+  mode.value = 'unlock'
+  error.value = ''
+  recInput.value = ''
+}
+
 function copyRecovery() {
   uni.setClipboardData({ data: recovery.value, showToast: false })
   uni.showToast({ title: '已复制，请存到安全的地方', icon: 'none' })
+}
+
+function openDestroy() {
+  destroyWord.value = ''
+  destroyErr.value = ''
+  destroyBusy.value = false
+  destroySheet.value = true
+}
+
+/**
+ * 解锁页的逃生口：主密码和恢复码都丢了，这是唯一还能主动收场的地方。
+ * 没有它，应用会永久停在这一页 —— 连"推倒重来"都做不到，只能去清应用数据。
+ *
+ * 这一侧没有主密码可以用来确认身份，所以门槛改成手打「销毁」两个字。
+ * 它防的不是别人（进得来这一页的人本来也碰不到明文），是手抖：
+ * 只是输错密码的人，不该顺手把自己的库删了。
+ */
+function submitDestroy() {
+  if (destroyBusy.value) return
+  destroyErr.value = ''
+  if (destroyWord.value.trim() !== '销毁') {
+    destroyErr.value = '请输入「销毁」两个字确认'
+    return
+  }
+  destroyBusy.value = true
+  const res = destroyVault()
+  if (!res.ok) {
+    destroyErr.value = res.reason || '销毁失败'
+    destroyBusy.value = false
+    return
+  }
+  destroySheet.value = false
+  destroyWord.value = ''
+  // 本页常驻，直接切到创建态：reLaunch 到自己是多余的，还会闪一下
+  mode.value = 'create'
+  pwd.value = ''
+  pwd2.value = ''
+  error.value = ''
+  uni.showToast({ title: '本机密码库已销毁', icon: 'none' })
 }
 
 function enterApp() {
@@ -99,22 +189,32 @@ function enterApp() {
     </view>
 
     <view class="head">
-      <text class="big">{{ mode === 'create' ? '创建密码库' : '解锁密码库' }}</text>
-      <text class="sub">
-        {{ mode === 'create'
-          ? '主密码只用于本机解密，不会上传到任何地方'
-          : '输入主密码以解密你的条目' }}
-      </text>
+      <text class="big">{{ headText.title }}</text>
+      <text class="sub">{{ headText.sub }}</text>
     </view>
 
     <view class="form">
-      <view class="field">
+      <!-- 恢复码模式：只有这一个输入框 -->
+      <view v-if="mode === 'recovery'" class="field">
+        <text class="label">恢复码</text>
+        <input
+          class="input mono"
+          v-model="recInput"
+          placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+          placeholder-class="ph"
+          confirm-type="done"
+          @confirm="submit"
+        />
+        <text class="rec-hint">{{ recLen }}/24 · 大小写和连字符都会自动忽略</text>
+      </view>
+
+      <view v-else class="field">
         <text class="label">主密码</text>
         <input
           class="input"
           v-model="pwd"
           :password="true"
-          placeholder="至少 8 位，越随意越好"
+          :placeholder="mode === 'create' ? '至少 8 位，越随意越好' : '输入主密码'"
           placeholder-class="ph"
           confirm-type="done"
           @confirm="submit"
@@ -152,8 +252,19 @@ function enterApp() {
       <text v-if="error" class="err">{{ error }}</text>
 
       <view class="btn btn-primary" :class="{ disabled: !canSubmit }" @click="submit">
-        {{ loading ? '计算中…' : mode === 'create' ? '创建并进入' : '解锁' }}
+        {{ submitText }}
       </view>
+
+      <text v-if="mode === 'unlock'" class="link" @click="toRecovery">
+        忘记主密码？用恢复码解锁
+      </text>
+      <text v-else-if="mode === 'recovery'" class="link" @click="toUnlock">
+        返回主密码解锁
+      </text>
+
+      <text v-if="mode === 'unlock'" class="link-weak" @click="openDestroy">
+        主密码和恢复码都找不到了？
+      </text>
 
       <text class="foot">
         加密方式：Argon2id 派生密钥 + AES-256-GCM 逐条加密
@@ -181,6 +292,37 @@ function enterApp() {
         <view class="btn btn-primary" :class="{ disabled: !recoveryConfirmed }" @click="enterApp">
           进入密码库
         </view>
+      </view>
+    </view>
+
+    <view v-if="destroySheet" class="mask">
+      <view class="sheet card">
+        <text class="sheet-title">销毁本机密码库</text>
+        <text class="sheet-desc">
+          主密码和恢复码都丢了的话，本机这份数据已经无法解密 —— 销毁只是把它从磁盘上抹掉，让你能重新开始。
+        </text>
+        <text class="sheet-warn">
+          先回去再试一次：大小写、输入法全半角、有没有多余的空格。销毁之后没有任何办法找回。
+        </text>
+
+        <view class="field">
+          <text class="label">输入「销毁」两个字确认</text>
+          <input
+            class="input"
+            v-model="destroyWord"
+            placeholder="销毁"
+            placeholder-class="ph"
+            confirm-type="done"
+            @confirm="submitDestroy"
+          />
+        </view>
+
+        <text v-if="destroyErr" class="err">{{ destroyErr }}</text>
+
+        <view class="btn btn-danger solid" :class="{ disabled: destroyBusy }" @click="submitDestroy">
+          永久销毁
+        </view>
+        <view class="btn btn-ghost cancel" @click="destroySheet = false">取消</view>
       </view>
     </view>
   </view>
@@ -378,6 +520,48 @@ function enterApp() {
 
 .check-txt {
   font-size: 13.5px;
+}
+
+.mono {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  letter-spacing: 1.2px;
+}
+
+.rec-hint {
+  font-size: 11.5px;
+  color: #9aa3b0;
+}
+
+.link {
+  display: block;
+  margin-top: 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--brand);
+}
+
+/* 逃生入口要能看见，但不能看起来像"常规操作"：字号和颜色都压到最低一档 */
+.link-weak {
+  display: block;
+  margin-top: 20px;
+  text-align: center;
+  font-size: 11.5px;
+  color: #9aa3b0;
+}
+
+.sheet-warn {
+  display: block;
+  font-size: 12px;
+  color: var(--danger);
+  line-height: 1.65;
+  background: #fdf0f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: -6px 0 16px;
+}
+
+.cancel {
+  margin-top: 10px;
 }
 
 .ph {

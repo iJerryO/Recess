@@ -118,7 +118,8 @@ image {
   color: #fff;
 }
 
-.btn-primary.disabled {
+.btn-primary.disabled,
+.btn-danger.disabled {
   opacity: 0.45;
 }
 
@@ -130,6 +131,13 @@ image {
 .btn-danger {
   background: #fdf0f0;
   color: var(--danger);
+}
+
+/* 销毁这类不可撤销的操作才用实心红：浅红是"可以点，但要知道有风险"，
+   实心红是"点下去就没有回头路"，两者不该长得一样 */
+.btn-danger.solid {
+  background: var(--danger);
+  color: #fff;
 }
 
 .row {

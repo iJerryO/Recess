@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { getVault, persist, lock, store, saveSettings, touch } from '@/stores/vault'
+import { getVault, persist, lock, store, saveSettings, touch, destroyVault } from '@/stores/vault'
 import { downloadBackup, pickBackupFile, parseBackup } from '@/core/exporter'
 import { Vault } from '@/core/vault'
 import { localAdapter } from '@/core/storage'
@@ -14,6 +14,11 @@ const pwdErr = ref('')
 const pwdBusy = ref(false)
 
 const lockPicker = ref(false)
+
+const destroySheet = ref(false)
+const destroyPwd = ref('')
+const destroyErr = ref('')
+const destroyBusy = ref(false)
 
 const LOCK_OPTIONS = [
   { label: '1 分钟', ms: 60 * 1000 },
@@ -42,7 +47,14 @@ const newStrength = computed(() => scorePassword(newPwd.value))
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 function back() {
-  uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/index/index' }) })
+  // 用页面栈判断，不能依赖 navigateBack 的 fail 回调：
+  // 从解锁页 reLaunch 过来时栈里只有本页，H5 下 navigateBack 既不返回也不报错，
+  // 用户会被卡在设置页出不去。
+  if (getCurrentPages().length > 1) {
+    uni.navigateBack()
+  } else {
+    uni.reLaunch({ url: '/pages/index/index' })
+  }
 }
 
 function doExport() {
@@ -100,8 +112,9 @@ async function submitPwd() {
   try {
     const vault = getVault()
     if (!vault) throw new Error('库已锁定')
-    // 先验证原密码：能解开 wrappedKey 才算对
-    Vault.open(vault.file, oldPwd.value)
+    // 只验证原密码：能解开 wrappedKey 才算对。这里不构造临时 Vault 实例，
+    // 那种写法会把 DEK 和全量明文留在内存里等 GC。
+    if (!Vault.verifyPassword(vault.file, oldPwd.value)) throw new Error('原密码不正确')
     vault.changePassword(newPwd.value)
     if (!persist()) {
       // 内存里的钥匙已换、磁盘上还是旧的：必须讲清楚，否则用户会以为改成功了
@@ -125,6 +138,44 @@ function pickLock(opt: { label: string; ms: number }) {
 function doLock() {
   lock()
   uni.reLaunch({ url: '/pages/unlock/unlock' })
+}
+
+function openDestroy() {
+  destroyPwd.value = ''
+  destroyErr.value = ''
+  destroyBusy.value = false
+  destroySheet.value = true
+}
+
+/**
+ * 销毁前要求输主密码，而不是只弹一个"确定吗"。
+ * 弹框确认挡不住误触，也挡不住别人趁电脑没锁屏一把清空 —— 主密码才证明是本人。
+ */
+async function submitDestroy() {
+  if (destroyBusy.value) return
+  destroyErr.value = ''
+  if (!destroyPwd.value) return (destroyErr.value = '请输入主密码确认身份')
+  const vault = getVault()
+  if (!vault) return (destroyErr.value = '库已锁定，请重新解锁后再试')
+
+  destroyBusy.value = true
+  await sleep(80)
+  try {
+    if (!Vault.verifyPassword(vault.file, destroyPwd.value)) {
+      throw new Error('主密码不正确')
+    }
+    const res = destroyVault()
+    if (!res.ok) throw new Error(res.reason || '销毁失败')
+    destroyPwd.value = ''
+    destroySheet.value = false
+    // 先给反馈再跳：销毁成功后落地页会变成"创建密码库"，没有提示的话
+    // 用户分不清是操作成功还是应用崩了
+    uni.showToast({ title: '本机密码库已销毁', icon: 'none' })
+    setTimeout(() => uni.reLaunch({ url: '/pages/unlock/unlock' }), 900)
+  } catch (e: any) {
+    destroyErr.value = e && e.message ? e.message : '销毁失败'
+    destroyBusy.value = false
+  }
 }
 </script>
 
@@ -184,6 +235,43 @@ function doLock() {
     </view>
 
     <view class="btn btn-danger lock-btn" @click="doLock">立即锁定</view>
+
+    <view class="danger-zone">
+      <text class="danger-link" @click="openDestroy">销毁本机密码库</text>
+      <text class="danger-hint">删除本机全部数据，不可撤销</text>
+    </view>
+
+    <view v-if="destroySheet" class="mask">
+      <view class="sheet card">
+        <text class="sheet-title">销毁本机密码库</text>
+        <text class="sheet-desc">
+          将永久删除本机存储的 {{ itemCount }} 个条目，之后无法再解锁。已经导出的备份文件不受影响，但重新导入时要用它原本的主密码。
+        </text>
+
+        <view v-if="itemCount > 0" class="backup-hint" hover-class="entry-hover" @click="doExport">
+          <text class="backup-hint-txt">还没有备份？先导出一份加密备份 ›</text>
+        </view>
+
+        <view class="field">
+          <text class="label">输入主密码确认</text>
+          <input
+            class="input"
+            v-model="destroyPwd"
+            :password="true"
+            placeholder="主密码"
+            placeholder-class="ph"
+            @input="touch"
+          />
+        </view>
+
+        <text v-if="destroyErr" class="err">{{ destroyErr }}</text>
+
+        <view class="btn btn-danger solid" :class="{ disabled: destroyBusy }" @click="submitDestroy">
+          {{ destroyBusy ? '正在销毁…' : '永久销毁' }}
+        </view>
+        <view class="btn btn-ghost cancel" @click="destroySheet = false">取消</view>
+      </view>
+    </view>
 
     <view v-if="pwdSheet" class="mask">
       <view class="sheet card">
@@ -349,6 +437,37 @@ function doLock() {
 
 .lock-btn {
   margin-top: 22px;
+}
+
+.danger-zone {
+  margin-top: 30px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.danger-link {
+  font-size: 13.5px;
+  color: var(--danger);
+  padding: 6px 12px;
+}
+
+.danger-hint {
+  font-size: 11.5px;
+  color: #98a1af;
+}
+
+.backup-hint {
+  margin: -4px 0 14px;
+  padding: 9px 12px;
+  background: var(--brand-soft);
+  border-radius: 8px;
+}
+
+.backup-hint-txt {
+  font-size: 12.5px;
+  color: var(--brand);
 }
 
 .mask {

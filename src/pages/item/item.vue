@@ -74,7 +74,12 @@ onLoad((q: any) => {
 const kindLabel = computed(() => (isEdit.value ? '编辑条目' : '新建条目'))
 
 function back() {
-  uni.navigateBack({ fail: () => uni.reLaunch({ url: '/pages/index/index' }) })
+  // 同 settings：靠页面栈判断，不依赖 navigateBack 的 fail 回调
+  if (getCurrentPages().length > 1) {
+    uni.navigateBack()
+  } else {
+    uni.reLaunch({ url: '/pages/index/index' })
+  }
 }
 
 function save() {

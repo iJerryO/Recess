@@ -237,7 +237,8 @@ interface VaultItem {
 |---|---|
 | `Vault.create(password, profile?)` | 建库。返回 `{vault, recoveryCode}`。`profile` 传 `KDF_LIGHT` 可让小程序的库用轻参数 |
 | `Vault.open(file, password)` | 解锁。密码错抛 `主密码不正确` |
-| `Vault.openWithRecovery(file, code)` | 用恢复码解锁 |
+| `Vault.openWithRecovery(file, code)` | 用恢复码解锁。解锁页的「忘记主密码？用恢复码解锁」就是调它；传入的码会先归一化，大小写、连字符、空格都不影响 |
+| `Vault.verifyPassword(file, password)` | 只判断密码对不对，返回 `boolean`。内部解开 DEK 后立刻 `wipe`，不留在内存里 |
 | `vault.items` | 全部条目，按 `updatedAt` 倒序 |
 | `vault.find(id)` | 取单条 |
 | `vault.search(keyword)` | 搜标题/账号/URL/标签，空串返回全部 |
@@ -248,6 +249,14 @@ interface VaultItem {
 | `vault.lock()` | 擦除 DEK、清空缓存 |
 
 **注意**：`upsert` / `remove` / `changePassword` 只修改内存里的 `vault.file`，**不写盘**。落盘由 `stores/vault.ts` 的 `persist()` 负责。这是刻意的：一次界面操作可能连改多个字段，攒到最后统一写一次。
+
+**别用 `Vault.open()` 来校验密码**。那个调用会构造一个完整的 Vault（DEK + 全部明文缓存），而"问一句密码对不对"根本不需要这些，用完也没人会去 `lock()` 它 —— 敏感数据就一直躺到 GC 才被回收。校验请用 `Vault.verifyPassword()`。
+
+### `stores/vault.ts`
+
+`getVault` / `setVault` / `refresh` / `persist` / `touch` / `lock` / `resumeCheck` / `startAutoLock` / `loadSettings` / `saveSettings` / `destroyVault`。
+
+`destroyVault()` 返回 `{ok, reason?}`，**先清磁盘并回读确认为空，再清内存**。顺序反了会出这种情况：界面说"已销毁"、内存也空了，但磁盘上的库还在，下次启动它自己冒出来。`removeStorageSync` 不保证真删掉（被打断、键不对都会静默失败），所以必须 `load()` 回读一次才算数。
 
 ### `core/crypto.ts`
 
@@ -365,6 +374,7 @@ uni-app 用注释指令按平台裁剪代码：
 5. **不动 `format: 1`**。真要改文件结构，加 `format: 2` 并写迁移分支，不要原地改。
 6. **样式变量集中在 `App.vue` 的 `:root`**，页面里用 `var(--sub)` 这类变量，不要散落硬编码色值。
 7. **加输入框就要加 `@input="touch"`**，表单所在页面根节点还要挂 `@click="touch"`（桌面端点输入框只有 click，没有 touchstart）。漏了会让自动锁定误杀正在填写的表单。
+8. **"返回"用页面栈判断**（`getCurrentPages().length > 1` 才 `navigateBack`，否则 `reLaunch` 回首页），不要依赖 `navigateBack` 的 `fail` 回调。从 `reLaunch` 进入的页面栈只有 1 层，H5 下 `navigateBack` 既不返回也不触发 `fail`，用户会被卡在该页。
 
 ---
 

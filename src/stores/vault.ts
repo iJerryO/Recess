@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { Vault } from '@/core/vault'
+import type { Vault } from '@/core/vault'
 import { localAdapter } from '@/core/storage'
 import type { VaultItem } from '@/core/types'
 
@@ -91,6 +91,30 @@ export function startAutoLock() {
 export function resumeCheck() {
   if (!instance) return
   if (isExpired()) lockAndGo()
+}
+
+/**
+ * 销毁本机密码库。
+ *
+ * 顺序不能反：先清磁盘 + 回读确认为空，再清内存。
+ * 如果先 lock() 再 clear，一旦 clear 没真生效，界面显示"已销毁"、内存也空了，
+ * 但磁盘上的库还在 —— 下次启动它又冒出来，用户会以为见了鬼。
+ *
+ * 只是删本机这份副本，导出过的备份文件不受影响。
+ */
+export function destroyVault(): { ok: boolean; reason?: string } {
+  try {
+    localAdapter.clear()
+  } catch (e) {
+    console.error('[vault] 清除本地存储失败', e)
+    return { ok: false, reason: '本机存储未能清除，请重试' }
+  }
+  // removeStorageSync 不保证真的删掉了（被打断、key 不对都会静默失败），回读一次才算数
+  if (localAdapter.load() !== null) {
+    return { ok: false, reason: '本机存储未能清除，请重试' }
+  }
+  lock()
+  return { ok: true }
 }
 
 const SETTINGS_KEY = 'pm.settings.v1'
