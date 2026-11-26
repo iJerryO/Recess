@@ -145,15 +145,9 @@ async function createWindow() {
     return { action: 'deny' }
   })
 
-  if (IS_DEV) {
-    await mainWindow.loadURL(DEV_URL)
-    mainWindow.webContents.openDevTools({ mode: 'detach' })
-  } else {
-    const port = await startStaticServer()
-    await mainWindow.loadURL(`http://127.0.0.1:${port}/`)
-  }
-
   // 仅用于验证渲染是否正常：electron . --shot <路径>
+  // 必须在 loadURL 之前注册：打包后走本地静态服务，页面可能在 loadURL 返回前就已加载完，
+  // 注册晚了会永远等不到 did-finish-load。
   if (SHOT_PATH) {
     mainWindow.webContents.once('did-finish-load', () => {
       setTimeout(async () => {
@@ -166,6 +160,14 @@ async function createWindow() {
         app.quit()
       }, 2500)
     })
+  }
+
+  if (IS_DEV) {
+    await mainWindow.loadURL(DEV_URL)
+    mainWindow.webContents.openDevTools({ mode: 'detach' })
+  } else {
+    const port = await startStaticServer()
+    await mainWindow.loadURL(`http://127.0.0.1:${port}/`)
   }
 }
 
