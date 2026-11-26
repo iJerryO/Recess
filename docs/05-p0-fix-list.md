@@ -7,7 +7,7 @@
 |---|---|---|---|---|---|
 | P0-1 | 桌面端每次启动都是空库 | 桌面端全部数据 | `electron/main.js` | 5 行 | ✅ 已修 |
 | P0-2 | 恢复码解锁入口不存在 | 唯一的数据保险 | `pages/unlock/unlock.vue` | 中 | ⏳ 待做 |
-| P0-3 | 自动锁定可被绕过 / 误锁丢表单 | 安全 + 编辑体验 | `App.vue`、`stores/vault.ts`、`pages/item/item.vue` | 中 | ⏳ 待做 |
+| P0-3 | 自动锁定可被绕过 / 误锁丢表单 | 安全 + 编辑体验 | `App.vue`、`stores/vault.ts`、`pages/item/item.vue` | 中 | ✅ 已修 |
 | P0-4 | 落盘失败仍提示"已保存" | 静默丢改动 | `stores/vault.ts`、`pages/item/item.vue` | 10 行 | ✅ 已修 |
 
 ---
@@ -350,6 +350,28 @@ RESULT: PASS
 [4] 仍停留在编辑页 = true
 RESULT: PASS
 ```
+
+### P0-3
+
+- `stores/vault.ts`：抽出 `isExpired()` / `lockAndGo()`，新增 `resumeCheck()`；轮询与前后台检查共用同一判定。
+- `App.vue`：`onShow` 从 `touch()` 改为 `resumeCheck()`。
+- `item.vue`：根节点 `@touchstart` + `@click`（桌面鼠标只有 click），13 个 `input`/`textarea` 全部加 `@input="touch"`。
+- 顺带补上 `index.vue` 搜索框和 `settings.vue` 改密表单的 `@input="touch"`——同一类误锁，成本几乎为零。
+
+实测（阈值调到 1 分钟，playwright-core 驱动真实 Electron）：
+
+```
+[A] 连续输入 70 秒后仍在编辑页 = true（期望 true）
+[B] 静置 80 秒后已锁定 = true（期望 true）
+[C] 切后台 80 秒回来已锁定 = true（期望 true）
+RESULT: PASS
+```
+
+C 用 `BrowserWindow.minimize()` / `restore()` 模拟切后台，验证的是"最小化再恢复会触发 App.onShow → resumeCheck → 锁"这条链。
+
+### 已知残留
+
+锁定是 `reLaunch`，item 页未保存的草稿会随页面销毁。这是安全优先的取舍（锁定时不该先弹窗问"要不要保存"），但值得在后续版本考虑：锁定前把未保存表单暂存为内存草稿，重新解锁时提示恢复。
 
 ### 遗留
 

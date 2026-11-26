@@ -278,7 +278,12 @@ interface VaultItem {
 
 `getVault` / `setVault` / `refresh` / `persist` / `touch` / `lock` / `startAutoLock` / `loadSettings` / `saveSettings`，加 `store`（reactive：`items`、`keyword`、`locked`、`autoLockMs`、`lastActive`）。
 
-自动锁定：15 秒轮询一次，`now - lastActive > autoLockMs` 就锁定并 `reLaunch` 到解锁页。任何交互都要调 `touch()` 续期。
+自动锁定分两条路径，缺一不可：
+
+- **轮询**：15 秒检查一次，`now - lastActive > autoLockMs` 就 `lockAndGo()`（锁定 + `reLaunch` 到解锁页）。
+- **回到前台**：`App.vue` 的 `onShow` 调 `resumeCheck()`，同样是"超时才锁"。这里**不能无条件 `touch()`** —— 那样切后台 8 小时回来会把计时起点刷成现在，自动锁定对"离开座位"这个最该防的场景完全失效。`resumeCheck` 顺带兜住了 H5 后台标签页定时器被节流的问题。
+
+计时靠 `touch()` 续期，所以**任何会让用户"正在操作"的动作都要调 `touch()`**：页面 `onShow`、点击跳转、复制，以及每一个 `input` / `textarea` 的 `@input`。漏掉输入框的后果不是"晚锁"，而是用户认真填了 5 分钟表单、被 `reLaunch` 踢回解锁页、内容全丢。
 
 `persist()` **返回 `boolean`**：存储配额满或写入被拒时它会吃掉异常并返回 `false`。所有写入调用点必须检查返回值——否则界面会提示"已保存"，而磁盘上什么都没写，重启即丢。
 
@@ -359,6 +364,7 @@ uni-app 用注释指令按平台裁剪代码：
 4. **加密相关的改动必须实测**：建库 → 存 3 条 → 导出 → 重新导入 → 改主密码 → 重载解锁。这五步能覆盖绝大多数回归。
 5. **不动 `format: 1`**。真要改文件结构，加 `format: 2` 并写迁移分支，不要原地改。
 6. **样式变量集中在 `App.vue` 的 `:root`**，页面里用 `var(--sub)` 这类变量，不要散落硬编码色值。
+7. **加输入框就要加 `@input="touch"`**，表单所在页面根节点还要挂 `@click="touch"`（桌面端点输入框只有 click，没有 touchstart）。漏了会让自动锁定误杀正在填写的表单。
 
 ---
 
