@@ -274,8 +274,16 @@ interface VaultItem {
 |---|---|
 | `downloadBackup(content, filename?)` | 三端适配：Electron 走原生保存框 → H5 走 Blob 下载 → 小程序写文件并转发 |
 | `pickBackupFile()` | 选文件读文本，仅 H5/Electron 可用，小程序返回 null |
-| `parseBackup(text)` | 校验并解析，非法格式抛中文错误 |
+| `parseBackup(text)` | 校验并解析，非法格式抛中文错误。**会校验 KDF 参数范围与密钥长度**，见下 |
 | `backupFileName()` | `recess-20261126-1503.json` |
+
+**备份文件是可以被随手编辑的**，所以 `parseBackup` 不只检查字段在不在，还要检查数值合不合理：`assertKdf()` 把 m 限制在 1024–131072 KiB（1MB–128MB）、t 在 1–10、p 在 1–8，盐值长度 8–32 字节；`wrappedKey` 必须是 12 字节 nonce + 48 字节密文。越界的报错会带上实际值，例如：
+
+```
+KDF 参数异常（m=4194304，允许 1024–131072），文件可能已损坏
+```
+
+同样的校验也放在 `Vault.open` / `openWithRecovery` / `verifyPassword` 里，因为本地存储里的库同样可能被改坏 —— 导入只是入口之一。`assertKdf` 必须写在 `try` **之前**：否则它抛出的错误会被 `catch` 改写成"主密码不正确"，用户就会一直重试密码。
 
 ### `core/password.ts`
 

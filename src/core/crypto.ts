@@ -19,6 +19,56 @@ export const KDF_LIGHT = { m: 19456, t: 2, p: 1 }
 
 const AAD_KEY = utf8('vault-key-v1')
 
+/**
+ * 允许的 Argon2id 参数范围。
+ *
+ * 这不是在限制用户，是在**分配内存之前**拦掉"文件里写着 m=4194304"这种情况。
+ * 备份文件是普通 JSON，谁都能编辑；而 `deriveKek` 会照着 m 去申请内存，
+ * 一个 4GB 的申请在浏览器里就是整页崩溃 —— 崩了还看不到任何提示，
+ * 用户只会以为"密码库被这个文件搞坏了"。
+ *
+ * 上限取本项目最大档（64MB）的两倍，留出升级余地；下限 1MB 是为了不误伤
+ * 将来可能出现的更轻配置。落到范围外的，只能是损坏或伪造。
+ */
+const KDF_LIMITS = {
+  /** 单位 KiB：1MB ~ 128MB */
+  m: { min: 1024, max: 131072 },
+  t: { min: 1, max: 10 },
+  p: { min: 1, max: 8 },
+} as const
+
+/**
+ * 校验 KDF 参数。任何来自外部的库文件（导入的备份、被改过的本地存储）
+ * 在拿去派生密钥之前都必须过这一关。
+ */
+export function assertKdf(kdf: KdfParams, label = 'KDF 参数'): void {
+  if (!kdf || typeof kdf !== 'object') throw new Error(`${label}缺失，文件可能已损坏`)
+
+  if (kdf.algo !== 'argon2id') {
+    throw new Error(`${label}使用了不支持的算法：${String((kdf as any).algo)}`)
+  }
+
+  for (const key of ['m', 't', 'p'] as const) {
+    const v = (kdf as any)[key]
+    const lim = KDF_LIMITS[key]
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < lim.min || v > lim.max) {
+      throw new Error(
+        `${label}异常（${key}=${String(v)}，允许 ${lim.min}–${lim.max}），文件可能已损坏`
+      )
+    }
+  }
+
+  let saltLen = 0
+  try {
+    saltLen = b64d(kdf.salt).length
+  } catch {
+    throw new Error(`${label}的盐值无法解码，文件可能已损坏`)
+  }
+  if (saltLen < 8 || saltLen > 32) {
+    throw new Error(`${label}的盐值长度异常（${saltLen} 字节），文件可能已损坏`)
+  }
+}
+
 export function newKdfParams(profile = KDF_STRONG): KdfParams {
   return {
     algo: 'argon2id',

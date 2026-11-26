@@ -1,4 +1,5 @@
 import {
+  assertKdf,
   deriveKek,
   newDek,
   newKdfParams,
@@ -78,6 +79,9 @@ export class Vault {
   }
 
   static open(file: VaultFile, password: string): Vault {
+    // 放在 try 之外：参数异常的报错必须原样抛给用户，
+    // 不能被下面的 catch 改写成"主密码不正确"——那会让人一直重试密码
+    assertKdf(file.kdf)
     const kek = deriveKek(password, file.kdf)
     try {
       const dek = unwrapDek(kek, file.wrappedKey)
@@ -96,6 +100,7 @@ export class Vault {
    * 谁都不会去 lock 它，只能等 GC —— 明明只是问一句"密码对不对"。
    */
   static verifyPassword(file: VaultFile, password: string): boolean {
+    assertKdf(file.kdf)
     const kek = deriveKek(password, file.kdf)
     try {
       const dek = unwrapDek(kek, file.wrappedKey)
@@ -111,6 +116,7 @@ export class Vault {
   static openWithRecovery(file: VaultFile, code: string): Vault {
     if (!file.recoveryKey) throw new Error('这个库没有设置恢复码')
     const recKdf: KdfParams = file.recoveryKdf || file.kdf
+    assertKdf(recKdf, '恢复码 KDF 参数')
     const kek = deriveKek(normalizeRecoveryCode(code), recKdf)
     try {
       const dek = unwrapDek(kek, file.recoveryKey)
