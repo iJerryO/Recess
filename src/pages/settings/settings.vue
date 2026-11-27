@@ -5,6 +5,15 @@ import { downloadBackup, pickBackupFile, parseBackup } from '@/core/exporter'
 import { Vault } from '@/core/vault'
 import { localAdapter } from '@/core/storage'
 import { scorePassword } from '@/core/password'
+import {
+  loadSyncConfig,
+  saveSyncConfig,
+  clearSyncConfig,
+  syncNow,
+  pullForce,
+  pushForce,
+  type SyncConfig,
+} from '@/core/sync'
 
 const pwdSheet = ref(false)
 const oldPwd = ref('')
@@ -19,6 +28,15 @@ const destroySheet = ref(false)
 const destroyPwd = ref('')
 const destroyErr = ref('')
 const destroyBusy = ref(false)
+
+/* 同步 */
+const syncCfg = ref<SyncConfig | null>(loadSyncConfig())
+const syncSheet = ref(false)
+const syncOwner = ref('')
+const syncRepo = ref('')
+const syncToken = ref('')
+const syncErr = ref('')
+const syncBusy = ref(false)
 
 const LOCK_OPTIONS = [
   { label: '1 分钟', ms: 60 * 1000 },
@@ -43,6 +61,20 @@ const sizeText = computed(() => {
 })
 
 const newStrength = computed(() => scorePassword(newPwd.value))
+
+const syncTimeText = computed(() => {
+  const t = syncCfg.value ? syncCfg.value.lastSyncAt : 0
+  if (!t) return '尚未同步'
+  const d = new Date(t)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+})
+
+const syncStateText = computed(() => {
+  if (syncBusy.value) return '同步中…'
+  if (syncCfg.value && syncCfg.value.conflict) return '需要处理冲突'
+  return syncTimeText.value
+})
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -90,6 +122,137 @@ async function doImport() {
   } catch (e: any) {
     uni.showToast({ title: e.message || '备份文件无法识别', icon: 'none' })
   }
+}
+
+function openSyncSheet() {
+  const cfg = syncCfg.value
+  syncOwner.value = cfg ? cfg.owner : 'iJerryO'
+  syncRepo.value = cfg ? cfg.repo : 'recess-sync'
+  // 已配置时不回填令牌：它只该在生成的那一刻出现在屏幕上
+  syncToken.value = ''
+  syncErr.value = ''
+  syncSheet.value = true
+}
+
+async function submitSync() {
+  syncErr.value = ''
+  const owner = syncOwner.value.trim()
+  const repo = syncRepo.value.trim()
+  const token = syncToken.value.trim()
+  const old = syncCfg.value
+
+  if (!/^[A-Za-z0-9-]+$/.test(owner)) return (syncErr.value = '用户名只能包含字母、数字和连字符')
+  if (!/^[A-Za-z0-9._-]+$/.test(repo)) return (syncErr.value = '仓库名不合法')
+  if (!token && !old) return (syncErr.value = '请粘贴访问令牌')
+
+  const sameRepo = !!old && old.owner === owner && old.repo === repo
+
+  syncBusy.value = true
+  await sleep(60)
+  try {
+    const cfg: SyncConfig = {
+      owner,
+      repo,
+      token: token || old!.token,
+      path: sameRepo ? old!.path : 'vault.json',
+      // 换了仓库必须丢掉旧 sha，否则会拿另一个仓库的版本号去提交
+      sha: sameRepo ? old!.sha : '',
+      syncedLocalAt: sameRepo ? old!.syncedLocalAt : 0,
+      conflict: false,
+      lastSyncAt: sameRepo ? old!.lastSyncAt : 0,
+    }
+    // 先落配置再同步：同步失败也要能留在设置里看到状态、重试
+    saveSyncConfig(cfg)
+    const outcome = await syncNow()
+    syncCfg.value = loadSyncConfig()
+    syncToken.value = ''
+    syncSheet.value = false
+    uni.showToast({
+      title: outcome === 'conflict' ? '已连接，但两边都有改动' : '已连接并同步',
+      icon: 'none',
+    })
+    if (outcome === 'pulled') {
+      // 云端覆盖了本地，内存里仍是旧内容，必须重新解锁
+      lock()
+      uni.reLaunch({ url: '/pages/unlock/unlock' })
+    }
+  } catch (e: any) {
+    syncCfg.value = loadSyncConfig()
+    syncErr.value = e && e.message ? e.message : '连接失败'
+  } finally {
+    syncBusy.value = false
+  }
+}
+
+function askConflict() {
+  uni.showModal({
+    title: '两边都改过',
+    content: '云端和本机各有一份改动，无法自动合并。请选择保留哪一份，另一份会被覆盖。',
+    confirmText: '保留云端',
+    cancelText: '保留本机',
+    success: async (res) => {
+      try {
+        if (res.confirm) {
+          await pullForce()
+          syncCfg.value = loadSyncConfig()
+          uni.showToast({ title: '已用云端覆盖本机', icon: 'none' })
+          setTimeout(() => {
+            lock()
+            uni.reLaunch({ url: '/pages/unlock/unlock' })
+          }, 800)
+        } else if (res.cancel) {
+          await pushForce()
+          syncCfg.value = loadSyncConfig()
+          uni.showToast({ title: '已用本机覆盖云端', icon: 'none' })
+        }
+      } catch (e: any) {
+        uni.showToast({ title: e && e.message ? e.message : '处理失败', icon: 'none' })
+      }
+    },
+  })
+}
+
+async function doSync() {
+  if (syncBusy.value) return
+  syncBusy.value = true
+  try {
+    const outcome = await syncNow()
+    syncCfg.value = loadSyncConfig()
+    if (outcome === 'conflict') {
+      askConflict()
+      return
+    }
+    if (outcome === 'pulled') {
+      uni.showModal({
+        title: '已载入云端版本',
+        content: '云端比本机新，已替换本机数据。请重新解锁以使用新的内容。',
+        showCancel: false,
+        success: () => {
+          lock()
+          uni.reLaunch({ url: '/pages/unlock/unlock' })
+        },
+      })
+      return
+    }
+    uni.showToast({ title: outcome === 'pushed' ? '已上传到云端' : '已是最新', icon: 'none' })
+  } catch (e: any) {
+    uni.showToast({ title: e && e.message ? e.message : '同步失败', icon: 'none' })
+  } finally {
+    syncBusy.value = false
+  }
+}
+
+function disconnectSync() {
+  uni.showModal({
+    title: '断开同步？',
+    content: '只是停止本机与云端的同步，云端那份文件不会被删除。',
+    success: (res) => {
+      if (!res.confirm) return
+      clearSyncConfig()
+      syncCfg.value = null
+      uni.showToast({ title: '已断开同步', icon: 'none' })
+    },
+  })
 }
 
 function openPwdSheet() {
@@ -226,10 +389,37 @@ async function submitDestroy() {
       </view>
     </view>
 
+    <text class="group-title">同步</text>
+    <view class="group card">
+      <view v-if="!syncCfg" class="entry" hover-class="entry-hover" @click="openSyncSheet">
+        <text class="entry-label">连接私有仓库</text>
+        <text class="arrow">›</text>
+      </view>
+      <view v-if="syncCfg" class="entry">
+        <text class="entry-label">仓库</text>
+        <text class="entry-value">{{ syncCfg?.owner }}/{{ syncCfg?.repo }}</text>
+      </view>
+      <view v-if="syncCfg" class="entry" hover-class="entry-hover" @click="doSync">
+        <text class="entry-label">立即同步</text>
+        <view class="row">
+          <text class="entry-value" :class="{ warn: syncCfg?.conflict }">{{ syncStateText }}</text>
+          <text class="arrow">›</text>
+        </view>
+      </view>
+      <view v-if="syncCfg" class="entry" hover-class="entry-hover" @click="openSyncSheet">
+        <text class="entry-label">修改配置</text>
+        <text class="arrow">›</text>
+      </view>
+      <view v-if="syncCfg" class="entry" hover-class="entry-hover" @click="disconnectSync">
+        <text class="entry-label">断开同步</text>
+        <text class="arrow">›</text>
+      </view>
+    </view>
+
     <text class="group-title">关于</text>
     <view class="group card about">
       <text class="about-line">加密：Argon2id 派生密钥，AES-256-GCM 逐条加密</text>
-      <text class="about-line">主密码与恢复码都不离开本机，当前版本无云端同步</text>
+      <text class="about-line">主密码与恢复码都不离开本机；开启同步后，云端也只存密文</text>
       <text class="about-line">导出的备份文件仍为密文，可以直接放进网盘</text>
       <text class="about-line">忘记主密码时，只能用创建时保存的恢复码解锁</text>
     </view>
@@ -334,6 +524,60 @@ async function submitDestroy() {
       </view>
     </view>
 
+    <view v-if="syncSheet" class="mask">
+      <view class="sheet card">
+        <text class="sheet-title">连接私有仓库</text>
+        <text class="sheet-desc">
+          库文件以密文形式存进你的 GitHub 私有仓库，每台设备拉同一份。主密码和恢复码不上传，GitHub 拿到的只是乱码。
+        </text>
+
+        <view class="field">
+          <text class="label">用户名</text>
+          <input
+            class="input"
+            v-model="syncOwner"
+            placeholder="iJerryO"
+            placeholder-class="ph"
+            @input="touch"
+          />
+        </view>
+
+        <view class="field">
+          <text class="label">仓库名</text>
+          <input
+            class="input"
+            v-model="syncRepo"
+            placeholder="recess-sync"
+            placeholder-class="ph"
+            @input="touch"
+          />
+        </view>
+
+        <view class="field">
+          <text class="label">访问令牌</text>
+          <input
+            class="input"
+            v-model="syncToken"
+            :password="true"
+            :placeholder="syncCfg ? '留空沿用原令牌' : 'github_pat_…'"
+            placeholder-class="ph"
+            @input="touch"
+          />
+        </view>
+
+        <text class="sync-hint">
+          GitHub → Settings → Developer settings → Fine-grained tokens：只授权这一个仓库，权限只给 Contents 读写，有效期建议 90 天。令牌只存在本机。
+        </text>
+
+        <text v-if="syncErr" class="err">{{ syncErr }}</text>
+
+        <view class="btn btn-primary" :class="{ disabled: syncBusy }" @click="submitSync">
+          {{ syncBusy ? '连接中…' : '连接并同步' }}
+        </view>
+        <view class="btn btn-ghost cancel" @click="syncSheet = false">取消</view>
+      </view>
+    </view>
+
     <view v-if="lockPicker" class="mask">
       <view class="sheet card">
         <text class="sheet-title">无操作多久后锁定</text>
@@ -411,6 +655,18 @@ async function submitDestroy() {
 .entry-value {
   font-size: 13px;
   color: var(--sub);
+}
+
+.warn {
+  color: #d64545;
+}
+
+.sync-hint {
+  display: block;
+  font-size: 11.5px;
+  color: var(--sub);
+  line-height: 1.7;
+  margin: 6px 0 14px;
 }
 
 .arrow {

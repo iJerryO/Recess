@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import type { Vault } from '@/core/vault'
 import { localAdapter } from '@/core/storage'
+import { hasSync, pushQuiet } from '@/core/sync'
 import type { VaultItem } from '@/core/types'
 
 /** 不在 reactive 里放 Vault 实例：Vue 的深层代理会污染 class 内部状态 */
@@ -32,6 +33,26 @@ export function refresh() {
   store.items = instance ? instance.items : []
 }
 
+let pushTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * 保存后延迟上传。
+ *
+ * 不做即时上传：编辑条目时输入框每改一个字都可能触发一次保存，
+ * 逐次 PUT 会打出几十个提交，GitHub 的 contents API 也扛不住。
+ * 1.5 秒内没有新改动才真正推一次。
+ */
+function scheduleAutoPush() {
+  if (!hasSync()) return
+  if (pushTimer) clearTimeout(pushTimer)
+  pushTimer = setTimeout(() => {
+    pushTimer = null
+    pushQuiet().catch(() => {
+      // 上传失败不影响本地：条目已经在磁盘上，下次保存或手动同步会重试
+    })
+  }, 1500)
+}
+
 /**
  * 落盘。返回是否成功 —— 存储配额满、写入被拒时 setStorageSync 会抛异常，
  * 这里吃掉异常交给调用方提示，避免"界面说已保存、磁盘上其实没有"。
@@ -40,6 +61,7 @@ export function persist(): boolean {
   if (!instance) return false
   try {
     localAdapter.save(instance.file)
+    scheduleAutoPush()
     return true
   } catch (e) {
     console.error('[vault] 写入本地存储失败', e)

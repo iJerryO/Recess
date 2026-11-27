@@ -4,6 +4,7 @@ import { onLoad } from '@dcloudio/uni-app'
 import { Vault, formatRecoveryCode, normalizeRecoveryCode } from '@/core/vault'
 import { KDF_LIGHT, KDF_STRONG } from '@/core/crypto'
 import { localAdapter, hasVault } from '@/core/storage'
+import { pullIfNewer, hasSync, pushQuiet } from '@/core/sync'
 import { setVault, destroyVault } from '@/stores/vault'
 import { scorePassword } from '@/core/password'
 
@@ -11,6 +12,8 @@ const mode = ref<'create' | 'unlock' | 'recovery'>('unlock')
 const pwd = ref('')
 const pwd2 = ref('')
 const loading = ref(false)
+/** 启动时正在向云端核对版本 */
+const booting = ref(true)
 const error = ref('')
 const recovery = ref('')
 const recoveryConfirmed = ref(false)
@@ -23,8 +26,20 @@ const destroyWord = ref('')
 const destroyErr = ref('')
 const destroyBusy = ref(false)
 
-onLoad(() => {
-  mode.value = hasVault() ? 'unlock' : 'create'
+onLoad(async () => {
+  // 解锁前先把云端较新的版本取回来：此刻还没有解密任何内容，覆盖本地是最安全的时机。
+  // 断网、令牌过期都不能挡住解锁 —— 本地这份才是能不能进门的关键。
+  try {
+    const outcome = await pullIfNewer()
+    if (outcome === 'pulled') {
+      uni.showToast({ title: '已载入云端最新版本', icon: 'none' })
+    }
+  } catch (e) {
+    // 静默。进不去比同步失败严重得多，报错只会让人以为库坏了
+  } finally {
+    booting.value = false
+    mode.value = hasVault() ? 'unlock' : 'create'
+  }
 })
 
 const strength = computed(() => scorePassword(pwd.value))
@@ -44,6 +59,7 @@ const headText = computed(() => {
 })
 
 const submitText = computed(() => {
+  if (booting.value) return '读取云端…'
   if (loading.value) return '计算中…'
   if (mode.value === 'create') return '创建并进入'
   if (mode.value === 'recovery') return '用恢复码进入'
@@ -51,7 +67,7 @@ const submitText = computed(() => {
 })
 
 const canSubmit = computed(() => {
-  if (loading.value) return false
+  if (booting.value || loading.value) return false
   if (mode.value === 'recovery') return recLen.value === 24
   if (mode.value === 'unlock') return pwd.value.length > 0
   return pwd.value.length >= 8 && pwd.value === pwd2.value
@@ -106,6 +122,12 @@ async function submit() {
       localAdapter.save(vault.file)
       recovery.value = formatRecoveryCode(recoveryCode)
       showRecovery.value = true
+      // 新建的库也要有一条上云的路，否则"电脑上建的库"在手机上永远等不到
+      if (hasSync()) {
+        pushQuiet().catch(() => {
+          // 失败不打断创建流程，设置页可以看到同步状态并手动重试
+        })
+      }
     }
   } catch (e: any) {
     error.value = e && e.message ? e.message : '操作失败'
