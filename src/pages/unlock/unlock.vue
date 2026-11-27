@@ -4,7 +4,8 @@ import { onLoad } from '@dcloudio/uni-app'
 import { Vault, formatRecoveryCode, normalizeRecoveryCode } from '@/core/vault'
 import { KDF_LIGHT, KDF_STRONG } from '@/core/crypto'
 import { localAdapter, hasVault } from '@/core/storage'
-import { pullIfNewer, hasSync, pushQuiet } from '@/core/sync'
+import { pullIfNewer, hasSync, pushQuiet, loadSyncConfig, saveSyncConfig, fetchRemote } from '@/core/sync'
+import type { SyncConfig } from '@/core/sync'
 import { setVault, destroyVault } from '@/stores/vault'
 import { scorePassword } from '@/core/password'
 
@@ -194,6 +195,73 @@ function submitDestroy() {
   uni.showToast({ title: '本机密码库已销毁', icon: 'none' })
 }
 
+/**
+ * 新设备第一次打开时，本地没有库 → 进不到设置页 → 也就配不了同步。
+ * 这个入口就是拆那个死锁的：在解锁页直接把云端那份拉下来，再回到解锁态。
+ */
+const cloudSheet = ref(false)
+const cloudOwner = ref('')
+const cloudRepo = ref('')
+const cloudToken = ref('')
+const cloudErr = ref('')
+const cloudBusy = ref(false)
+
+function openCloud() {
+  const cfg = loadSyncConfig()
+  cloudOwner.value = cfg ? cfg.owner : 'iJerryO'
+  cloudRepo.value = cfg ? cfg.repo : 'recess-sync'
+  cloudToken.value = ''
+  cloudErr.value = ''
+  cloudSheet.value = true
+}
+
+async function submitCloud() {
+  cloudErr.value = ''
+  const owner = cloudOwner.value.trim()
+  const repo = cloudRepo.value.trim()
+  const token = cloudToken.value.trim()
+  const old = loadSyncConfig()
+
+  if (!/^[A-Za-z0-9-]+$/.test(owner)) return (cloudErr.value = '用户名只能包含字母、数字和连字符')
+  if (!/^[A-Za-z0-9._-]+$/.test(repo)) return (cloudErr.value = '仓库名不合法')
+  if (!token && !old) return (cloudErr.value = '请粘贴访问令牌')
+
+  cloudBusy.value = true
+  await sleep(60)
+  try {
+    const cfg: SyncConfig = {
+      owner,
+      repo,
+      token: token || old!.token,
+      path: 'vault.json',
+      sha: '',
+      syncedLocalAt: 0,
+      conflict: false,
+      lastSyncAt: 0,
+    }
+    saveSyncConfig(cfg)
+    const remote = await fetchRemote(cfg)
+    if (!remote || !remote.file) {
+      throw new Error('云端还没有库文件，请先在已有设备上开启同步')
+    }
+    localAdapter.save(remote.file)
+    saveSyncConfig({
+      ...cfg,
+      sha: remote.sha,
+      syncedLocalAt: remote.file.updatedAt,
+      lastSyncAt: Date.now(),
+    })
+    cloudSheet.value = false
+    cloudToken.value = ''
+    mode.value = 'unlock'
+    uni.showToast({ title: '已载入，请输入主密码', icon: 'none' })
+  } catch (e: any) {
+    cloudErr.value = e && e.message ? e.message : '载入失败'
+  } finally {
+    cloudBusy.value = false
+  }
+}
+
 function enterApp() {
   if (!recoveryConfirmed.value) {
     uni.showToast({ title: '请先确认已保存恢复码', icon: 'none' })
@@ -288,9 +356,50 @@ function enterApp() {
         主密码和恢复码都找不到了？
       </text>
 
+      <text v-if="mode === 'create'" class="link" @click="openCloud">
+        已有云端密码库？从私有仓库载入
+      </text>
+
       <text class="foot">
         加密方式：Argon2id 派生密钥 + AES-256-GCM 逐条加密
       </text>
+    </view>
+
+    <view v-if="cloudSheet" class="mask">
+      <view class="sheet card">
+        <text class="sheet-title">从云端载入</text>
+        <text class="sheet-desc">
+          填你在电脑上配置好的同一个私有仓库。拉下来的只是密文，解它仍然需要你的主密码。
+        </text>
+
+        <view class="field">
+          <text class="label">用户名</text>
+          <input class="input" v-model="cloudOwner" placeholder="iJerryO" placeholder-class="ph" />
+        </view>
+
+        <view class="field">
+          <text class="label">仓库名</text>
+          <input class="input" v-model="cloudRepo" placeholder="recess-sync" placeholder-class="ph" />
+        </view>
+
+        <view class="field">
+          <text class="label">访问令牌</text>
+          <input
+            class="input"
+            v-model="cloudToken"
+            :password="true"
+            placeholder="github_pat_…"
+            placeholder-class="ph"
+          />
+        </view>
+
+        <text v-if="cloudErr" class="err">{{ cloudErr }}</text>
+
+        <view class="btn btn-primary" :class="{ disabled: cloudBusy }" @click="submitCloud">
+          {{ cloudBusy ? '载入中…' : '载入密码库' }}
+        </view>
+        <view class="btn btn-ghost cancel" @click="cloudSheet = false">取消</view>
+      </view>
     </view>
 
     <view v-if="showRecovery" class="mask">
