@@ -7,7 +7,7 @@ import { localAdapter, hasVault } from '@/core/storage'
 import { pullIfNewer, hasSync, pushQuiet, loadSyncConfig, saveSyncConfig, fetchRemote } from '@/core/sync'
 import type { SyncConfig } from '@/core/sync'
 import { setVault, getVault, destroyVault } from '@/stores/vault'
-import { downloadBackup } from '@/core/exporter'
+import { downloadBackup, pickBackupFile, parseBackup } from '@/core/exporter'
 import { markExported } from '@/core/backup'
 import { scorePassword } from '@/core/password'
 
@@ -197,6 +197,41 @@ function saveBackupNow() {
     backupDone.value = true
     uni.showToast({ title: '备份已保存，文件仍是密文', icon: 'none' })
   })
+}
+
+/**
+ * 从备份文件恢复。
+ * 换到新域名、新手机时，本机是空的；此时唯一的入口就是手里的那份 JSON。
+ * 没有这个入口，用户只能先建一个空库、进设置页再导入 —— 绕且容易以为"没救了"。
+ */
+const importBusy = ref(false)
+
+async function importFromFile() {
+  if (importBusy.value) return
+  importBusy.value = true
+  try {
+    const text = await pickBackupFile()
+    if (!text) return
+    const file = parseBackup(text)
+    localAdapter.save(file)
+    pwd.value = ''
+    pwd2.value = ''
+    error.value = ''
+    mode.value = 'unlock'
+    uni.showToast({
+      title: `已恢复 ${file.items.length} 个条目，请输入原主密码`,
+      icon: 'none',
+      duration: 2500,
+    })
+  } catch (e: any) {
+    uni.showModal({
+      title: '无法恢复',
+      content: e && e.message ? e.message : '备份文件无法识别',
+      showCancel: false,
+    })
+  } finally {
+    importBusy.value = false
+  }
 }
 
 function openDestroy() {
@@ -398,6 +433,12 @@ function enterApp() {
       <text v-if="mode === 'unlock'" class="link-weak" @click="openDestroy">
         主密码和恢复码都找不到了？
       </text>
+
+      <!-- #ifdef H5 -->
+      <text v-if="mode === 'create'" class="link" @click="importFromFile">
+        已有备份文件？从文件恢复
+      </text>
+      <!-- #endif -->
 
       <text v-if="mode === 'create'" class="link" @click="openCloud">
         已有云端密码库？从私有仓库载入
