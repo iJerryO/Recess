@@ -45,3 +45,6 @@ release.stale-*
 # 发布用静态目录与 WorkBuddy 应用标记
 .publish-h5
 *.genie
+
+# 设计文档只保留在本地，不进公开仓库
+docs/
