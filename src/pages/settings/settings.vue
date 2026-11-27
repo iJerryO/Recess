@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue'
 import { getVault, persist, lock, store, saveSettings, touch, destroyVault } from '@/stores/vault'
 import { downloadBackup, pickBackupFile, parseBackup } from '@/core/exporter'
+import { markExported, lastExportText, daysSinceExport, REMIND_DAYS } from '@/core/backup'
 import { Vault } from '@/core/vault'
 import { localAdapter } from '@/core/storage'
 import { scorePassword } from '@/core/password'
@@ -53,6 +54,14 @@ const lockLabel = computed(() => {
 
 const itemCount = computed(() => store.items.length)
 
+/** "上次备份：X 天前"。导出成功后手动刷新，不必整页重算 */
+const backupText = ref(lastExportText())
+/** 从未导出、或超过提醒周期，显示成警示色 —— 这直接关系到数据会不会丢 */
+const backupStale = computed(() => {
+  const label = backupText.value
+  return label === '从未导出' || daysSinceExport() >= REMIND_DAYS
+})
+
 const sizeText = computed(() => {
   const b = localAdapter.bytes()
   if (b < 1024) return `${b} B`
@@ -93,8 +102,12 @@ function doExport() {
   const vault = getVault()
   if (!vault) return
   persist()
-  downloadBackup(vault.exportJson())
-  uni.showToast({ title: '备份已导出，文件仍是密文', icon: 'none' })
+  downloadBackup(vault.exportJson()).then((ok) => {
+    if (!ok) return
+    markExported()
+    backupText.value = lastExportText()
+    uni.showToast({ title: '备份已导出，文件仍是密文', icon: 'none' })
+  })
 }
 
 async function doImport() {
@@ -376,6 +389,10 @@ async function submitDestroy() {
           <text class="entry-value">{{ itemCount }} 项</text>
           <text class="arrow">›</text>
         </view>
+      </view>
+      <view class="entry">
+        <text class="entry-label">上次备份</text>
+        <text class="entry-value" :class="{ warn: backupStale }">{{ backupText }}</text>
       </view>
       <!-- #ifdef H5 -->
       <view class="entry" hover-class="entry-hover" @click="doImport">

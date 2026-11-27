@@ -4,6 +4,8 @@ import { onShow } from '@dcloudio/uni-app'
 import { store, getVault, lock, refresh, touch } from '@/stores/vault'
 import { KIND_META } from '@/core/types'
 import type { ItemKind, VaultItem } from '@/core/types'
+import { downloadBackup } from '@/core/exporter'
+import { backupNotice, markExported } from '@/core/backup'
 
 type Filter = ItemKind | 'all'
 
@@ -67,6 +69,9 @@ function subtitleOf(item: VaultItem) {
   return item.username || item.url || '无账号信息'
 }
 
+/** 备份提醒文案，空串表示不显示 */
+const backupTip = ref('')
+
 onShow(() => {
   if (!getVault()) {
     uni.reLaunch({ url: '/pages/unlock/unlock' })
@@ -75,7 +80,23 @@ onShow(() => {
   touch()
   refresh()
   ready.value = true
+  backupTip.value = backupNotice(store.items.length)
 })
+
+/**
+ * 首页直接导一份，不用再点进设置页。
+ * 手机上"提醒 → 设置 → 数据 → 导出"四步，多数人做到第二步就忘了。
+ */
+function backupNow() {
+  const vault = getVault()
+  if (!vault) return
+  downloadBackup(vault.exportJson()).then((ok) => {
+    if (!ok) return
+    markExported()
+    backupTip.value = ''
+    uni.showToast({ title: '备份已导出，文件仍是密文', icon: 'none' })
+  })
+}
 
 function open(item: VaultItem) {
   touch()
@@ -113,6 +134,11 @@ function fmt(ts: number) {
         <view class="chip" @click="toSettings">设置</view>
         <view class="add" @click="create">+</view>
       </view>
+    </view>
+
+    <view v-if="backupTip" class="tip">
+      <text class="tip-txt">{{ backupTip }}</text>
+      <text class="tip-act" @click="backupNow">备份</text>
     </view>
 
     <view class="search">
@@ -208,6 +234,32 @@ function fmt(ts: number) {
 
 .search {
   margin-bottom: 10px;
+}
+
+/* 备份提醒：用低饱和的暖色，区别于蓝色的常规操作，但不至于像报错 */
+.tip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: #fff8e6;
+  border: 1px solid #f3e2b8;
+  border-radius: 12px;
+}
+
+.tip-txt {
+  flex: 1;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #8a6314;
+}
+
+.tip-act {
+  flex-shrink: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--brand);
 }
 
 .search-input {

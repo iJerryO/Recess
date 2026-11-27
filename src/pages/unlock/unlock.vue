@@ -6,7 +6,9 @@ import { KDF_LIGHT, KDF_STRONG } from '@/core/crypto'
 import { localAdapter, hasVault } from '@/core/storage'
 import { pullIfNewer, hasSync, pushQuiet, loadSyncConfig, saveSyncConfig, fetchRemote } from '@/core/sync'
 import type { SyncConfig } from '@/core/sync'
-import { setVault, destroyVault } from '@/stores/vault'
+import { setVault, getVault, destroyVault } from '@/stores/vault'
+import { downloadBackup } from '@/core/exporter'
+import { markExported } from '@/core/backup'
 import { scorePassword } from '@/core/password'
 
 const mode = ref<'create' | 'unlock' | 'recovery'>('unlock')
@@ -40,8 +42,34 @@ onLoad(async () => {
   } finally {
     booting.value = false
     mode.value = hasVault() ? 'unlock' : 'create'
+    // #ifdef H5
+    if (mode.value === 'create') tipWechatBrowser()
+    // #endif
   }
 })
+
+/**
+ * 微信内置浏览器的 localStorage 和手机浏览器完全隔离。
+ * 从微信里点链接建了库，第二天用 Safari 打开会是空的 —— 用户只会认为数据丢了。
+ * 每台设备只提示一次，别反复打断。
+ */
+function tipWechatBrowser() {
+  const ua = navigator.userAgent.toLowerCase()
+  if (ua.indexOf('micromessenger') < 0) return
+  try {
+    if (uni.getStorageSync('pm.tip.wechat')) return
+    uni.setStorageSync('pm.tip.wechat', 1)
+  } catch {
+    /* 存不进去就每次都提示，好过让他在错误的容器里建库 */
+  }
+  uni.showModal({
+    title: '建议在浏览器里打开',
+    content:
+      '微信内置浏览器的存储和手机浏览器是分开的。在这里创建的密码库，以后用浏览器打开会看不到。点右上角「…」选「在浏览器打开」更稳妥。',
+    showCancel: false,
+    confirmText: '知道了',
+  })
+}
 
 const strength = computed(() => scorePassword(pwd.value))
 const showStrength = computed(() => mode.value === 'create' && pwd.value.length > 0)
@@ -122,6 +150,7 @@ async function submit() {
       setVault(vault)
       localAdapter.save(vault.file)
       recovery.value = formatRecoveryCode(recoveryCode)
+      backupDone.value = false
       showRecovery.value = true
       // 新建的库也要有一条上云的路，否则"电脑上建的库"在手机上永远等不到
       if (hasSync()) {
@@ -154,6 +183,20 @@ function toUnlock() {
 function copyRecovery() {
   uni.setClipboardData({ data: recovery.value, showToast: false })
   uni.showToast({ title: '已复制，请存到安全的地方', icon: 'none' })
+}
+
+/** 创建完库顺手把备份也导出来。没做这一步的人，换台设备就什么都没了 */
+const backupDone = ref(false)
+
+function saveBackupNow() {
+  const vault = getVault()
+  if (!vault) return
+  downloadBackup(vault.exportJson()).then((ok) => {
+    if (!ok) return
+    markExported()
+    backupDone.value = true
+    uni.showToast({ title: '备份已保存，文件仍是密文', icon: 'none' })
+  })
 }
 
 function openDestroy() {
@@ -413,6 +456,14 @@ function enterApp() {
 
         <view class="btn btn-ghost" @click="copyRecovery">复制恢复码</view>
 
+        <view class="btn btn-ghost backup-btn" @click="saveBackupNow">
+          {{ backupDone ? '备份文件已保存' : '同时保存一份备份文件' }}
+        </view>
+
+        <text class="backup-why">
+          换手机、清缓存时恢复码帮不上忙，靠的是这份备份文件。它仍是密文，放到网盘也安全。
+        </text>
+
         <view class="check" @click="recoveryConfirmed = !recoveryConfirmed">
           <view class="box" :class="{ on: recoveryConfirmed }">
             <view v-if="recoveryConfirmed" class="tick"></view>
@@ -656,6 +707,19 @@ function enterApp() {
 .mono {
   font-family: ui-monospace, Menlo, Consolas, monospace;
   letter-spacing: 1.2px;
+}
+
+/* 复制恢复码、保存备份是两件事，需要视觉间距；全局 .btn 本身不带 margin */
+.backup-btn {
+  margin-top: 10px;
+}
+
+.backup-why {
+  display: block;
+  font-size: 11.5px;
+  color: #9aa3b0;
+  line-height: 1.6;
+  margin-top: 10px;
 }
 
 .rec-hint {

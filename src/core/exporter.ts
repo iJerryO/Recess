@@ -13,22 +13,27 @@ export function backupFileName(): string {
 /**
  * 把加密库落成本地文件。
  * H5 / Electron 走 Blob 下载；小程序走文件系统 + 转发给微信好友或自己。
+ *
+ * 返回是否真的导出成功：桌面壳有原生保存对话框，用户点取消时不该被记成"已备份"，
+ * 否则首页那条"还没备份过"的提醒会被误清掉。
  */
-export function downloadBackup(content: string, filename = backupFileName()) {
+export function downloadBackup(
+  content: string,
+  filename = backupFileName()
+): Promise<boolean> {
   // #ifdef H5
   // Electron 桌面壳：走原生保存对话框，用户能自己选位置
   const desktop = (window as any).recessDesktop
   if (desktop && typeof desktop.saveText === 'function') {
-    desktop.saveText(filename, content).then((res: any) => {
+    return desktop.saveText(filename, content).then((res: any) => {
       if (res && res.ok) {
         uni.showToast({ title: '备份已保存', icon: 'none' })
-      } else if (res && res.canceled) {
-        // 用户主动取消，不提示
-      } else {
-        uni.showToast({ title: '保存失败', icon: 'none' })
+        return true
       }
+      if (res && res.canceled) return false
+      uni.showToast({ title: '保存失败', icon: 'none' })
+      return false
     })
-    return
   }
 
   try {
@@ -41,29 +46,38 @@ export function downloadBackup(content: string, filename = backupFileName()) {
     a.click()
     document.body.removeChild(a)
     setTimeout(() => URL.revokeObjectURL(url), 2000)
-    return
+    return Promise.resolve(true)
   } catch (e) {
     uni.showToast({ title: '导出失败', icon: 'none' })
-    return
+    return Promise.resolve(false)
   }
   // #endif
 
   // #ifdef MP-WEIXIN
-  try {
-    const fs = wx.getFileSystemManager()
-    const filePath = `${wx.env.USER_DATA_PATH}/${filename}`
-    fs.writeFileSync(filePath, content, 'utf8')
-    wx.shareFileMessage({
-      filePath,
-      fileName: filename,
-      fail: () => {
-        uni.showToast({ title: '已保存到小程序目录，可转发给自己', icon: 'none' })
-      },
-    })
-  } catch (e) {
-    uni.showToast({ title: '导出失败', icon: 'none' })
-  }
+  return new Promise((resolve) => {
+    try {
+      const fs = wx.getFileSystemManager()
+      const filePath = `${wx.env.USER_DATA_PATH}/${filename}`
+      fs.writeFileSync(filePath, content, 'utf8')
+      // 类型声明里只暴露了 fail，运行时有 success；用 any 传，避免误以为回调不生效
+      const opts: any = {
+        filePath,
+        fileName: filename,
+        success: () => resolve(true),
+        fail: () => {
+          uni.showToast({ title: '已保存到小程序目录，可转发给自己', icon: 'none' })
+          resolve(false)
+        },
+      }
+      wx.shareFileMessage(opts)
+    } catch (e) {
+      uni.showToast({ title: '导出失败', icon: 'none' })
+      resolve(false)
+    }
+  })
   // #endif
+
+  return Promise.resolve(false)
 }
 
 /** 仅 H5 / Electron 可用，小程序没有文件选择器 */
