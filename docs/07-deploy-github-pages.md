@@ -156,3 +156,20 @@ npx serve dist/build/h5 -l 5000
    - 以后接云端存储（见 docs 里跨端同步的讨论）
 
 最后提醒一句：**Pages 是纯静态托管，没有后端**。所以它解决的是"手机能打开这个应用"，不解决"手机和电脑共用一份库"。后者需要额外的存储通道，别指望这一步能顺手带出来。
+
+---
+
+## 9. 本次实际执行记录（2026-11-27）
+
+| 项目 | 结果 |
+|---|---|
+| 仓库 | <https://github.com/iJerryO/Recess>，Public，默认分支 `main` |
+| 推送方式 | `git push -u github master:main`（本地分支叫 master，远端默认分支是 main，用 `master:main` 一次对齐，避免远端默认分支空着） |
+| 认证 | Git Credential Manager 走 HTTPS，浏览器授权一次即可，未配 SSH |
+| Pages 来源 | POST `/repos/{owner}/{repo}/pages` 时带 `{"build_type":"workflow"}`，等价于在页面上选 GitHub Actions |
+| 访问地址 | <https://ijerryo.github.io/Recess/> |
+| 验证 | 首页 200/835B；`assets/*.js`、`*.css` 全部 200；`.nojekyll` 存在 |
+
+**踩坑记录**：`github.com` 在部分国内网络会被 SNI 层拦截（DNS 解析正常、`api.github.com` 通、`github.com:443` 超时或 502），此时 `git push` 必失败，且浏览器打不开。遇到这种情况先确认 `api.github.com` 是否可达——可通则说明是 SNI 拦截而非 DNS 污染，需要挂加速器，改 hosts 没用。
+
+相关提交：`99a7946`（工作流+文档）、`05c307d`（忽略发布目录）、本次（补充执行记录）。
