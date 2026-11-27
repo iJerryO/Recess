@@ -12,7 +12,7 @@
 | 改完代码启动 | `npm run desktop:run` | 先构建 H5，再启动，约 15 秒 |
 | 边改边看（热更新） | 两个终端：`npm run dev:h5` + `npx electron . --dev` | 界面改动秒级生效 |
 
-前提：依赖已安装（`node_modules` 存在）。若没有，先在项目根执行 `npm install`。
+前提：依赖已安装（`node_modules` 存在）。若没有，先在项目根执行 `npm ci`；空白环境的完整搭建顺序见 [00 从零到安装包](00-getting-started.md)。
 
 ---
 

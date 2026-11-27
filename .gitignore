@@ -26,10 +26,18 @@ unpackage
 
 # 桌面端打包产物
 release
+release-build*
+release-fresh
+release.stale-*
+.electron-dist
 .tmp-backup.json
+.tmp-build*.log
 
 # 临时验证脚本与测试用 userData
 .tmp-e2e
 
 # WorkBuddy 项目记忆与本地配置（不上传远端）
 .workbuddy/
+
+# 改名验证临时目录
+.tmp-rename-test

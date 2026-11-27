@@ -10,16 +10,20 @@
 
 | 文档 | 讲什么 | 什么时候看 |
 |---|---|---|
+| [00 从零到安装包](00-getting-started.md) | 空白机器完整链路：装什么不装什么、`npm ci`、环境变量清洁、一键脚本、交接清单 | 换电脑 / 重装系统 / 交接项目 / 第一次搭环境 |
 | [01 启动 Electron](01-run-electron.md) | 三种启动方式、`ELECTRON_RUN_AS_NODE` 陷阱、为什么不用 `file://`、启动自检 | 想跑起来 / 窗口闪退 / 白屏 |
 | [02 打包 EXE](02-build-exe.md) | 打包流程、配置逐条解释、三个坑（删除拦截 / EPERM / 无签名）、错误速查 | 想产出安装包 / 打包报错 |
 | [03 开发文档](03-development.md) | 分层架构、加密设计、数据模型、API 速查、加功能的动线、多端差异 | 要改代码 |
 | [04 使用说明](04-user-guide.md) | 创建库、恢复码、日常操作、备份迁移、忘记密码、安全须知、FAQ | 自己用 / 给别人用 |
 | [05 P0 修复清单](05-p0-fix-list.md) | 四个 P0 问题的证据、改法与验收，含修复后的销毁密码库等补齐记录 | 准备动手改代码 / 想了解修过什么 |
 | [06 变更说明](06-changelog.md) | 2026-11-26 这批改动的完整说明：问题、改法、行为变化、升级注意、验证结果 | 同步给团队 / 升级前评估影响 |
+| [07 部署到 GitHub Pages](07-deploy-github-pages.md) | 建仓库、配 SSH、Actions 自动构建部署、`.nojekyll` 坑、报错速查 | 想用手机浏览器访问 / 部署上线 |
 
 ---
 
 ## 快速开始
+
+首次在空白环境搭建（Node 版本、镜像、环境变量、一键脚本），先看 [00 从零到安装包](00-getting-started.md)。
 
 ```powershell
 cd E:\Work\Uni\Recess
@@ -30,6 +34,8 @@ npm run desktop:run  # 桌面应用（先构建 H5 再启动）
 npm run mp:build     # 微信小程序产物 → dist/build/mp-weixin
 npm run desktop:dist # 打 Windows 安装包 → release/
 ```
+
+发布到网页（手机浏览器可访问，推送到 GitHub 即自动构建部署），步骤见 [07 部署到 GitHub Pages](07-deploy-github-pages.md)。
 
 生产产物位置：
 
