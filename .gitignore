@@ -41,3 +41,7 @@ release.stale-*
 
 # 改名验证临时目录
 .tmp-rename-test
+
+# 发布用静态目录与 WorkBuddy 应用标记
+.publish-h5
+*.genie
